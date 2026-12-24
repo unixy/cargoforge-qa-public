@@ -1,0 +1,8 @@
+# Placeholder: the CargoForge platform QA run overwrites this file and the Dockerfile.
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    cpus: 0.25
+    mem_limit: 128m

@@ -1,0 +1,19 @@
+# Started by the CargoForge platform QA run ("CI: a real GitHub Actions workflow").
+# Needs the repo secret CARGOFORGE_DEPLOY_KEY: a CargoForge API key with the deploy scope.
+name: cargoforge
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CARGOFORGE_TOKEN: ${{ secrets.CARGOFORGE_DEPLOY_KEY }}
+      CARGOFORGE_PROJECT: qa-gh-workflow
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the CargoForge CLI
+        run: |
+          curl -fsSL https://cargoforge.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Deploy
+        run: cargoforge up
