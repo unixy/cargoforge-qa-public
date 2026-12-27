@@ -1,0 +1,61 @@
+# The real OIDC token trade, for the platform QA run (docs/platform-qa.md,
+# "GitHub"). Copy this file to .github/workflows/cargoforge-oidc.yml in the
+# public QA test repo. The run starts it with workflow_dispatch after making a
+# sandbox project that trusts the repo: the job trades its own GitHub identity
+# token at POST /ci/token and checks the key it gets works on that project only.
+# It needs no secrets. The key is masked, since a public repo's logs are public.
+name: cargoforge-oidc
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: CargoForge API address
+        required: true
+      project:
+        description: The id of the sandbox project that trusts this repo
+        required: true
+      audience:
+        description: The audience the project's trusts list gives
+        required: true
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trade this job's identity token for a key
+        env:
+          API: ${{ inputs.api }}
+          PROJECT: ${{ inputs.project }}
+          AUDIENCE: ${{ inputs.audience }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::qa-oidc: $*"; exit 1; }
+          call() {  # METHOD PATH [TOKEN] [BODY] -> the body in out.json, the status printed
+            local auth=()
+            [ -n "${3:-}" ] && auth=(-H "Authorization: Bearer $3")
+            curl -sS -o out.json -w '%{http_code}' -X "$1" "$API$2" "${auth[@]}" \
+              -H 'Content-Type: application/json' ${4:+-d "$4"}
+          }
+          aud=$(jq -rn --arg a "$AUDIENCE" '$a|@uri')
+          identity=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$aud" | jq -r .value)
+          echo "::add-mask::$identity"
+          body=$(jq -n --arg t "$identity" --arg p "$PROJECT" '{token: $t, project_id: $p}')
+          got=$(call POST /ci/token "" "$body")
+          [ "$got" = 200 ] || fail "the trade was refused: $got $(head -c 300 out.json)"
+          key=$(jq -r .token out.json)
+          echo "::add-mask::$key"
+          traded=$(jq -r '"\(.repository) \(.ref) project \(.project_id)"' out.json)
+          [ "$(jq -r .project_id out.json)" = "$PROJECT" ] || fail "a key for another project: $traded"
+          got=$(call GET "/projects/$PROJECT" "$key")
+          [ "$got" = 200 ] || fail "the key can't read its own project: $got"
+          got=$(call GET /api-keys "$key")
+          [ "$got" = 403 ] || fail "the key reached /api-keys: $got"
+          got=$(call GET /projects "$key")
+          [ "$got" = 200 ] || fail "the key can't list projects: $got"
+          seen=$(jq -c '[.[].id]' out.json)
+          [ "$seen" = "[\"$PROJECT\"]" ] || fail "the key sees other projects: $seen"
+          echo "qa-oidc: traded for $traded; the key works on its project only"
